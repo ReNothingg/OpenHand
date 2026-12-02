@@ -3,6 +3,7 @@ import SceneCanvas from "./SceneCanvas";
 import PlotterManualStart from "./PlotterManualStart";
 import { mapSceneObjects, type SceneTool } from "../../plotter/scene";
 import ImageImportDialog from "./ImageImportDialog";
+import WorkshopText, { type WorkshopFontOption } from "./WorkshopText";
 import Icon from "../Icon";
 import MenuButton from "../shell/MenuButton";
 import PanelResizeHandle from "../PanelResizeHandle";
@@ -75,9 +76,11 @@ function Numeric({
 export default function PlotterWorkshop({
   workspace,
   toolbarHost,
+  customFonts,
 }: {
   workspace: any;
   toolbarHost?: HTMLElement | null;
+  customFonts: WorkshopFontOption[];
 }) {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -177,12 +180,20 @@ export default function PlotterWorkshop({
     setDocument({name, objects, strokes, paperRotated});
     setSelected(ids=>ids.filter(id=>objects.some(o=>o.id===id)));
   };
-  const addObject = (strokes: Stroke[], name: string) => void attempt(() => {
+  const insertObject = (strokes: Stroke[], name: string, target?: { x: number; y: number } | null) => {
     if(lockedRef.current)return;
-    const target=dropPoint.current;dropPoint.current=null;
-    const b=bounds(strokes);
-    const placed=target ? transform(strokes,{x:target.x-b.minX,y:target.y-b.minY}) : strokes;
-    const object=sceneObject(placed,name);commitObjects([...document.objects,object]);setSelected([object.id]);setView("drawing");
+    const box = bounds(strokes);
+    const placed = target ? transform(strokes, { x: target.x - box.minX, y: target.y - box.minY }) : strokes;
+    const object = sceneObject(placed, name);
+    commitObjects([...document.objects, object]);
+    setSelected([object.id]);
+    setView("drawing");
+  };
+  const addObject = (strokes: Stroke[], name: string) => void attempt(() => {
+    if (lockedRef.current) return;
+    const target = dropPoint.current;
+    dropPoint.current = null;
+    insertObject(strokes, name, target);
   });
   const edit = (action: (strokes: Stroke[]) => Stroke[]) => void attempt(() => {
     if(!selected.length)throw new Error("Выберите объект на сцене.");
@@ -314,7 +325,8 @@ export default function PlotterWorkshop({
                   <span>Из документа</span>
                 </button>
               </div>
-              <div className="workshop-shape-form">
+              <WorkshopText customFonts={customFonts} onAdd={(strokes, name) => void attempt(() => insertObject(strokes, name))} />
+              <div className="workshop-tool-form">
                 <label className="workshop-field">
                   <span>Фигура</span>
                   <select value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -357,7 +369,7 @@ export default function PlotterWorkshop({
                   {document.objects.map(o=><button key={o.id} type="button" role="option" aria-selected={selected.includes(o.id)} onClick={e=>setSelected(ids=>e.shiftKey?(ids.includes(o.id)?ids.filter(id=>id!==o.id):[...ids,o.id]):[o.id])}>{o.name}</button>)}
                 </div>
               ) : (
-                <p className="oh-note">Пока пусто. Добавьте фигуру, изображение или штрихи документа.</p>
+                <p className="oh-note">Пока пусто. Добавьте текст, фигуру, изображение или штрихи документа.</p>
               )}
               {selected.length===1 && <label className="workshop-field">Название объекта<input value={document.objects.find(o=>o.id===selected[0])?.name || ""} onChange={e=>{const name=e.target.value;setDocument(d=>({...d,objects:d.objects.map(o=>o.id===selected[0]?{...o,name}:o)}));}} /></label>}
             </section>

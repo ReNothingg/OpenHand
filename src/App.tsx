@@ -887,6 +887,7 @@ export default function App({ active = true }: { active?: boolean }) {
         <PlotterWorkshop
           workspace={plotterWorkspace}
           toolbarHost={toolbarHost}
+          customFonts={customPlotterFonts}
         />
       ) : (
         <div className="workspace" style={{ "--settings-panel-size": `min(${panelWidth}px, 65vw)` } as React.CSSProperties}>

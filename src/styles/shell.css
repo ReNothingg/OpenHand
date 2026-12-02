@@ -886,7 +886,7 @@
 :root:root .svg-icon.is-down {
   transform: rotate(90deg);
 }
-:root:root .workshop-shape-form {
+:root:root .workshop-tool-form {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -895,7 +895,7 @@
   border-radius: 10px;
   background: var(--surface-raised);
 }
-:root:root .workshop-shape-form > .oh-button {
+:root:root .workshop-tool-form > .oh-button {
   align-self: flex-start;
 }
 :root:root .workshop-file-tools {

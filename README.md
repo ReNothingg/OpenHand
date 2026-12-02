@@ -7,7 +7,7 @@
 
 Редактор рукописных документов, студия шрифтов и управление перьевым плоттером.
 
-[Открыть в браузере](https://renothingg.github.io/OpenHand/) · [Релизы](https://github.com/ReNothingg/OpenHand/releases) · [Видеообзор](https://www.youtube.com/watch?v=TxZVIGn5Rf8)
+[Открыть в браузере](https://renothingg.github.io/OpenHand/) · [Релизы](https://github.com/ReNothingg/OpenHand/releases)
 
 macOS · Windows · Web
 
