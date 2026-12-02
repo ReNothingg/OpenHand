@@ -23,7 +23,10 @@ export default function WorkshopText({
   const [fontId, setFontId] = useState("opengost-b-original");
   const [height, setHeight] = useState("5");
   const customFont = customFonts.find(option => option.plotterFontId === fontId)?.font;
-  const request = useMemo(() => ({ text: text.trim(), fontId, customFont, height: Number(height) }), [text, fontId, customFont, height]);
+  const request = useMemo(
+    () => ({ text: text.trim(), fontId, customFont, height: Number(height) }),
+    [text, fontId, customFont, height],
+  );
   const [result, setResult] = useState<{ request: typeof request; strokes?: Stroke[]; error?: string }>();
   const current = result?.request === request ? result : undefined;
 
@@ -50,8 +53,11 @@ export default function WorkshopText({
   const preview = useMemo(() => {
     if (!strokes) return null;
     const box = bounds(strokes);
-    const path = strokes.map(stroke => stroke.map((p, index) => `${index ? "L" : "M"}${p.x.toFixed(3)} ${p.y.toFixed(3)}`).join(" ")).join(" ");
-    return { path, viewBox: `${box.minX - 1} ${box.minY - 1} ${box.width + 2} ${box.height + 2}` };
+    const path = strokes.map(stroke => stroke.map((point, index) => (
+      `${index ? "L" : "M"}${point.x.toFixed(3)} ${point.y.toFixed(3)}`
+    )).join(" ")).join(" ");
+    const viewBox = `${box.minX - 1} ${box.minY - 1} ${box.width + 2} ${box.height + 2}`;
+    return { path, viewBox };
   }, [strokes]);
 
   return (
@@ -63,7 +69,13 @@ export default function WorkshopText({
       }}>
         <label className="workshop-field">
           <span>Надпись</span>
-          <textarea rows={2} maxLength={MAX_WORKSHOP_TEXT_LENGTH} placeholder="Например, ⌀12 ±0,1" value={text} onChange={event => setText(event.target.value)} />
+          <textarea
+            rows={2}
+            maxLength={MAX_WORKSHOP_TEXT_LENGTH}
+            placeholder="Например, ⌀12 ±0,1"
+            value={text}
+            onChange={event => setText(event.target.value)}
+          />
         </label>
         <label className="workshop-field">
           <span>Шрифт</span>
@@ -71,7 +83,9 @@ export default function WorkshopText({
             {BUILTIN_GFONT_FAMILIES.map(family => (
               <optgroup key={family.id} label={family.label}>
                 {family.variants.map(variant => (
-                  <option key={variant.id} value={variant.id}>{family.label} · {variant.label}</option>
+                  <option key={variant.id} value={variant.id} label={`${family.label} · ${variant.label}`}>
+                    {variant.label}
+                  </option>
                 ))}
               </optgroup>
             ))}
@@ -84,7 +98,15 @@ export default function WorkshopText({
         </label>
         <label className="workshop-field">
           <span>Высота прописных, мм</span>
-          <input type="number" min={MIN_WORKSHOP_TEXT_HEIGHT} max={MAX_WORKSHOP_TEXT_HEIGHT} step="any" required value={height} onChange={event => setHeight(event.target.value)} />
+          <input
+            type="number"
+            min={MIN_WORKSHOP_TEXT_HEIGHT}
+            max={MAX_WORKSHOP_TEXT_HEIGHT}
+            step="any"
+            required
+            value={height}
+            onChange={event => setHeight(event.target.value)}
+          />
         </label>
         {preview && <svg className="workshop-text-preview" viewBox={preview.viewBox} role="img" aria-label="Предпросмотр надписи">
           <path d={preview.path} fill="none" stroke="currentColor" strokeWidth={0.3} strokeLinecap="round" strokeLinejoin="round" />
