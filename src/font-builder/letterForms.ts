@@ -35,7 +35,7 @@ export function letterPosition(characters: string[], index: number) {
 }
 
 /** Photographed fonts keep more real alternatives than hand-drawn studio sets. */
-export const MAX_LETTER_FORMS = 256;
+export const MAX_LETTER_FORMS = 1024;
 
 export function validForms(value: unknown): LetterForm[] {
   if (!Array.isArray(value)) return [];
@@ -399,7 +399,11 @@ function viterbiForms(letters: PlannedLetter[], seed: number, occurrence: number
       (letter.position === "medial" || !form.position || form.position === "any" || form.position === letter.position));
     const pool = placed.length ? placed : usable;
     if (pool.length <= maxCandidates) return pool;
-    return [...pool].sort((a, b) => unit(seed, occurrence, i, a.index) - unit(seed, occurrence, i, b.index)).slice(0, maxCandidates);
+    const before = letters[i - 1]?.char ?? "", after = letters[i + 1]?.char ?? "";
+    const fits = (form: LetterForm) => form.context
+      ? Number(form.context.before === before) + Number(form.context.after === after) : 0;
+    return [...pool].sort((a, b) => fits(b.form) - fits(a.form) ||
+      unit(seed, occurrence, i, a.index) - unit(seed, occurrence, i, b.index)).slice(0, maxCandidates);
   });
   // Real continuations of the previous letter's candidates are always offered.
   for (let i = 1; i < letters.length; i++) {

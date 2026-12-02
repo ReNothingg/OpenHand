@@ -2,7 +2,7 @@ import { COORDINATE_FRAME_VERSION } from "../plotter/coordinateFrame";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPenCommand, createPenJogCommands, createPenReferenceCommands } from "../plotter/job";
 import { normalizePlotterConfig } from "../plotter/profiles";
-import { automaticPenUpPosition, clearPenSetup, DEFAULT_PEN_CLEARANCE_MM, DEFAULT_PEN_PRESSURE_MM, hasVerifiedPenPositions, penGeometry, penTestDelta, PEN_TEST_STEP_MM, MAX_PEN_JOG_MM, savePenPosition, withPenGeometry, type PenGeometry } from "../plotter/penLift";
+import { automaticPenUpPosition, clearPenSetup, DEFAULT_PEN_CLEARANCE_MM, DEFAULT_PEN_PRESSURE_MM, hasVerifiedPenPositions, penGeometry, penTestDelta, PEN_TEST_STEP_MM, MAX_PEN_JOG_MM, PEN_HEIGHT_RANGE_MM, PEN_HEIGHT_STEP_MM, PEN_HEIGHT_SPEED_MM_MIN, savePenPosition, withPenGeometry, type PenGeometry } from "../plotter/penLift";
 import { contactFromLadder, contactLadderCommands, testStrokeCommands } from "../plotter/penSetup";
 
 type Config = ReturnType<typeof normalizePlotterConfig>;
@@ -33,20 +33,33 @@ export function usePenControl(options: Options) {
   const [busy, setBusy] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot>({ context, referenced: false, position: null });
   const [ladder, setLadder] = useState<Ladder | null>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  const [heightMoving, setHeightMoving] = useState(false);
+  const heightPosition = useRef<number | null>(null);
+  const heightTarget = useRef<number | null>(null);
+  const heightMotion = useRef(false);
   const snapshotRef = useRef(snapshot);
   const publish = useCallback((next: Snapshot) => {
     snapshotRef.current = next;
     setSnapshot(next);
   }, []);
+  const clearHeight = useCallback(() => {
+    heightPosition.current = null;
+    heightTarget.current = null;
+    setHeight(null);
+  }, []);
+  const cancelHeight = useCallback(() => { heightTarget.current = null; }, []);
   const invalidate = useCallback(() => {
     ++revision.current;
+    clearHeight();
     publish({ context: current.current.context, referenced: false, position: null });
-  }, [publish]);
+  }, [clearHeight, publish]);
   const forgetPosition = useCallback(() => {
     ++revision.current;
+    clearHeight();
     const state = snapshotRef.current;
     publish({ context: current.current.context, referenced: state.context === current.current.context && state.referenced, position: null });
-  }, [publish]);
+  }, [clearHeight, publish]);
   useEffect(() => { invalidate(); }, [context, invalidate]);
   useEffect(() => {
     if (options.stopped || options.machineState === "Alarm") invalidate();
@@ -96,7 +109,8 @@ export function usePenControl(options: Options) {
     if (!hasVerifiedPenPositions(live.config, live.controllerPenKey)) throw new Error("Сначала сохраните два положения пера.");
     await live.sendCommands(createPenReferenceCommands(live.config, position));
     commit(position === "up" ? automaticPenUpPosition(live.config) : live.config.zDown);
-  }), [operate]);
+    clearHeight();
+  }), [clearHeight, operate]);
   const jog = useCallback((up: boolean, distance = PEN_TEST_STEP_MM) => operate(async (live, commit) => {
     if (!Number.isFinite(distance) || distance < 0.01 || distance > MAX_PEN_JOG_MM)
       throw new Error("Для настройки доступен один шаг от 0,01 до 1 мм.");
@@ -113,12 +127,57 @@ export function usePenControl(options: Options) {
     await live.sendCommands(createPenJogCommands(up, distance, live.config), { waitForMotion: true });
     commit(position);
   }), [operate, pose]);
+  const moveHeight = useCallback(async (target: number) => {
+    if (!Number.isFinite(target) || Math.abs(target) > PEN_HEIGHT_RANGE_MM)
+      throw new Error(`Доступный ход пера от −${PEN_HEIGHT_RANGE_MM} до +${PEN_HEIGHT_RANGE_MM} мм.`);
+    const snapped = Number((Math.round(target / PEN_HEIGHT_STEP_MM) * PEN_HEIGHT_STEP_MM).toFixed(3));
+    if (heightMotion.current) {
+      if (heightPosition.current === null) return;
+      heightTarget.current = snapped;
+      setHeight(snapped);
+      return;
+    }
+    if (snapped === (heightPosition.current ?? 0)) return;
+    await operate(async (live, commit) => {
+      if (!live.controllerPenKey) throw new Error("Дождитесь чтения параметров контроллера перед настройкой пера.");
+      const token = revision.current;
+      let position = heightPosition.current ?? 0;
+      let penPosition = pose().position;
+      heightPosition.current = position;
+      heightTarget.current = snapped;
+      heightMotion.current = true;
+      setHeight(snapped);
+      setHeightMoving(true);
+      setLadder(null);
+      try {
+        while (heightTarget.current !== null && heightTarget.current !== position) {
+          const delta = heightTarget.current - position;
+          const distance = Number(Math.min(Math.abs(delta), MAX_PEN_JOG_MM).toFixed(3));
+          await live.sendCommands(createPenJogCommands(delta > 0, distance, live.config, PEN_HEIGHT_SPEED_MM_MIN), { waitForMotion: true });
+          if (token !== revision.current || live.context !== current.current.context || current.current.stopped)
+            throw new DOMException("Настройка пера прервана.", "AbortError");
+          position = Number((position + Math.sign(delta) * distance).toFixed(3));
+          heightPosition.current = position;
+          if (penPosition !== null) {
+            penPosition = Number((penPosition + Math.sign(delta) * distance * live.config.zUpDirection).toFixed(3));
+            commit(penPosition);
+          }
+        }
+        setHeight(position);
+      } finally {
+        heightTarget.current = null;
+        heightMotion.current = false;
+        setHeightMoving(false);
+      }
+    });
+  }, [operate, pose]);
   const moveSaved = useCallback((up: boolean) => operate(async (live, commit) => {
     if (!hasVerifiedPenPositions(live.config, live.controllerPenKey) || !pose().referenced)
       throw new Error("Сначала сохраните две высоты и укажите текущее положение пера.");
     await live.sendCommands(createPenCommand(up, live.config), { waitForMotion: true });
     commit(up ? automaticPenUpPosition(live.config) : live.config.zDown);
-  }), [operate, pose]);
+    clearHeight();
+  }), [clearHeight, operate, pose]);
   const save = useCallback((up: boolean) => {
     const live = ensureIdle();
     const before = pose();
@@ -149,8 +208,6 @@ export function usePenControl(options: Options) {
     commit(0);
     live.setConfig(() => next);
     setLadder(null);
-    await live.sendCommands(createPenCommand(true, next), { waitForMotion: true });
-    commit(automaticPenUpPosition(next));
   }), [operate]);
   const runLadder = useCallback((step: number) => operate(async (live, commit) => {
     if (!live.controllerPenKey) throw new Error("Дождитесь чтения параметров контроллера перед настройкой пера.");
@@ -160,7 +217,8 @@ export function usePenControl(options: Options) {
     await live.sendCommands(commands, { waitForMotion: true });
     commit(0);
     setLadder({ context: live.context, revision: revision.current, step });
-  }), [operate]);
+    clearHeight();
+  }), [clearHeight, operate]);
   const applyLadder = useCallback((firstInkIndex: number) => operate(async (live, commit) => {
     const measured = ladder;
     const state = pose();
@@ -173,8 +231,6 @@ export function usePenControl(options: Options) {
     commit(above);
     live.setConfig(() => next);
     setLadder(null);
-    await live.sendCommands(createPenCommand(true, next), { waitForMotion: true });
-    commit(automaticPenUpPosition(next));
   }), [operate, ladder, pose]);
   const adjustGeometry = useCallback((patch: Partial<PenGeometry>) => {
     const live = ensureIdle(false);
@@ -190,7 +246,8 @@ export function usePenControl(options: Options) {
     const { commands, endHeight } = testStrokeCommands(live.config, state.position);
     await live.sendCommands(commands, { waitForMotion: true });
     commit(endHeight);
-  }), [operate, pose]);
+    clearHeight();
+  }), [clearHeight, operate, pose]);
   const test = useCallback((up: boolean, value?: number) => operate(async (live, commit) => {
     const stepper = ["stepper", "estepper"].includes(live.config.penMode);
     const key = stepper ? (up ? "zUp" : "zDown") : (up ? "penUp" : "penDown");
@@ -211,5 +268,5 @@ export function usePenControl(options: Options) {
 
   const ladderReady = Boolean(ladder && ladder.context === context && ladder.revision === revision.current && state.referenced && state.position === 0);
   return { busy, moveSaved, referenced: state.referenced, position: state.position, begin, reference, jog, save, reset, test, invalidate, forgetPosition,
-    confirmContact, runLadder, applyLadder, adjustGeometry, testStroke, ladderStep: ladderReady ? ladder!.step : null };
+    height, heightMoving, moveHeight, cancelHeight, confirmContact, runLadder, applyLadder, adjustGeometry, testStroke, ladderStep: ladderReady ? ladder!.step : null };
 }

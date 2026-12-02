@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PenTravelInfo from "./PenTravelInfo";
 import LiquidRange from "../controls/LiquidRange";
 import Toggle from "../settings/controls/Toggle";
-import { automaticPenUpPosition, MAX_PEN_CLEARANCE_MM, MAX_PEN_PRESS_MM, MIN_PEN_CLEARANCE_MM, normalizePenJogStep, PEN_JOG_STEPS_MM, penGeometry } from "../../plotter/penLift";
+import { automaticPenUpPosition, MAX_PEN_CLEARANCE_MM, MAX_PEN_PRESS_MM, MIN_PEN_CLEARANCE_MM, PEN_HEIGHT_RANGE_MM, PEN_HEIGHT_STEP_MM, penGeometry } from "../../plotter/penLift";
 import { LADDER_COUNT, LADDER_DASH_MM, LADDER_GAP_MM, LADDER_STEPS_MM, ladderDepths, TEST_STROKE_WIDTH_MM } from "../../plotter/penSetup";
 import { MAX_PEN_PRESSURE_MM, pressureVariationMm } from "../../plotter/penTouch";
 
@@ -34,47 +34,45 @@ function LadderPicker({ step, onPick, disabled }: { step: number; onPick: (index
 export default function PenSetupPanel({ workspace, execute, disabled }: Props) {
   const { config, connected, penPositionsVerified: saved, penReferenceConfirmed: referenced, penSetupPosition: position } = workspace;
   const [ladderStep, setLadderStep] = useState<number>(0.2);
-  const freshIdle = config.profile !== "grbl" || (workspace.plotter.machineStatus?.state === "Idle"
+  const { penHeight, penHeightMoving, cancelPenHeight } = workspace;
+  useEffect(() => cancelPenHeight, [cancelPenHeight]);
+  const machineState = workspace.plotter.machineStatus?.state;
+  const freshIdle = config.profile !== "grbl" || (machineState === "Idle"
     && Date.now() - workspace.plotter.machineStatus.receivedAt < 3000);
-  const unavailable = disabled || !connected || !freshIdle || !workspace.controllerPenKey || workspace.emergencyStopped;
-  const step = normalizePenJogStep(config.penJogStep);
-  const stepLabel = step.toLocaleString("ru-RU");
+  const motionBlocked = !connected || !workspace.controllerPenKey || workspace.emergencyStopped;
+  const unavailable = disabled || motionBlocked || !freshIdle;
   const geometry = penGeometry(config);
   const upper = automaticPenUpPosition(config);
   const height = geometry && referenced && position !== null ? (position - geometry.contact) * (config.zUpDirection === 1 ? 1 : -1) : null;
   const pendingLadder = workspace.penLadderStep;
-  const ready = saved && referenced;
+  const ready = saved && referenced && pendingLadder === null;
 
-  const jogControls = <div className="pen-adjustment">
-    <div className="pen-step-picker" role="group" aria-label="Шаг пера">
-      <span>Шаг</span>
-      <div>{PEN_JOG_STEPS_MM.map(value => <button key={value} type="button"
-        disabled={disabled} aria-pressed={step === value}
-        onClick={() => workspace.updateConfig("penJogStep", value)}>{value.toLocaleString("ru-RU")} мм</button>)}</div>
-    </div>
-    <div className="pen-step-actions">
-      <button disabled={unavailable} data-plotter-motion="" onClick={() => void execute(() => workspace.jogPen(true, step))}>↑ Выше на {stepLabel} мм</button>
-      <button disabled={unavailable} data-plotter-motion="" onClick={() => void execute(() => workspace.jogPen(false, step))}>↓ Ниже на {stepLabel} мм</button>
-    </div>
-  </div>;
-
-  const blocker = !connected ? "Подключите плоттер, чтобы настроить перо. Без станка можно выбрать «Виртуальный плоттер» в блоке подключения."
+  const blocker = !connected ? "Подключите плоттер, чтобы двигать перо."
+    : machineState === "Sleep" ? "Плоттер в режиме сна. Для работы снова включите его питание и подключитесь."
     : workspace.emergencyStopped ? "Управление остановлено. Разрешите его в панели СТОП после проверки механизма."
     : !workspace.controllerPenKey ? "Прочитайте параметры платы в блоке подключения."
-    : !freshIdle ? "Ждём готовности контроллера к ручному движению." : "";
+    : !freshIdle && !penHeightMoving ? "Ждём готовности контроллера к ручному движению." : "";
 
   return <div className="pen-setup">
-    {blocker ? <p className="pen-next-step">{blocker}</p>
-      : pendingLadder !== null ? <LadderPicker step={pendingLadder} disabled={unavailable}
-          onPick={index => void execute(() => workspace.applyPenLadder(index))} />
-      : !ready ? <div className="pen-wizard">
-        <ol className="pen-guide">
-          <li><strong>Подведите перо к бумаге.</strong> Положите лист и кнопками опустите перо так, чтобы до бумаги осталось 1–2 мм. Кнопки двигают перо на выбранный шаг.</li>
-          <li><strong>Отметьте касание.</strong> Видно, что стержень коснулся листа, — нажмите «Перо касается бумаги». Не видно — нажмите «Найти лесенкой»: плоттер проведёт {LADDER_COUNT} коротких черт вправо, каждую чуть глубже, а вы выберете первую с чернилами.</li>
-        </ol>
-        {jogControls}
-        <div className="pen-contact-actions">
-          <button className="pen-primary-action" disabled={unavailable} data-plotter-motion="" onClick={() => void execute(workspace.confirmPenContact)}>Перо касается бумаги</button>
+    <div className="pen-wizard">
+        <label className="pen-range pen-height-control">
+          <span>Положение пера <output>{mm(penHeight ?? 0, 1)}</output></span>
+          <LiquidRange min={-PEN_HEIGHT_RANGE_MM} max={PEN_HEIGHT_RANGE_MM} step={PEN_HEIGHT_STEP_MM}
+            value={penHeight ?? 0} disabled={motionBlocked || pendingLadder !== null || (!penHeightMoving && unavailable)}
+            aria-label="Положение пера, мм от начала настройки" data-plotter-motion=""
+            onPointerCancel={cancelPenHeight}
+            onChange={event => void workspace.movePenHeight(Number(event.currentTarget.value))} />
+          <span className="pen-height-directions"><small>↓ Ниже</small><small>↑ Выше</small></span>
+          <small role="status">{penHeightMoving ? "Перо движется…" : "Стрелки на клавиатуре двигают перо на 0,1 мм."}</small>
+        </label>
+        <button className="pen-primary-action" disabled={unavailable || pendingLadder !== null} onClick={() => void execute(workspace.confirmPenContact)}>Запомнить касание</button>
+        {blocker ? <p className="pen-next-step" role="status">{blocker}</p>
+          : !ready && pendingLadder === null && <p className="pen-height-guide">Подведите кончик к листу. Когда он слегка коснётся бумаги, нажмите «Запомнить касание».</p>}
+    </div>
+    {!blocker && (pendingLadder !== null ? <LadderPicker step={pendingLadder} disabled={unavailable}
+        onPick={index => void execute(() => workspace.applyPenLadder(index))} /> : !ready && <>
+        <details className="pen-fine-adjustment">
+          <summary>Если касание плохо видно</summary>
           <div className="pen-ladder-start">
             <button disabled={unavailable} data-plotter-motion="" onClick={() => void execute(() => workspace.runPenLadder(ladderStep))}>Найти лесенкой</button>
             <label><span>шаг</span>
@@ -83,14 +81,14 @@ export default function PenSetupPanel({ workspace, execute, disabled }: Props) {
               </select>
             </label>
           </div>
-        </div>
-        <p className="pen-step-caption">Лесенке нужно {Math.round(LADDER_COUNT * (LADDER_DASH_MM + LADDER_GAP_MM) / 10)} см бумаги справа от пера. Она опускает перо не глубже чем на {mm(ladderDepths(ladderStep).at(-1)!, 1)} от начального положения.</p>
-        {saved && <div className="pen-quick-reference">
+          <p className="pen-step-caption">Лесенке нужно {Math.round(LADDER_COUNT * (LADDER_DASH_MM + LADDER_GAP_MM) / 10)} см бумаги справа от пера. Она опускает перо не глубже чем на {mm(ladderDepths(ladderStep).at(-1)!, 1)} от начального положения.</p>
+        </details>
+        {saved && penHeight === null && <div className="pen-quick-reference">
           <span>Перо осталось в верхнем положении после прошлой записи?</span>
           <button disabled={unavailable} onClick={() => void execute(() => workspace.setPenReference("up"))}>Да, перо поднято</button>
         </div>}
-      </div>
-      : <div className="pen-ready">
+      </>)}
+    {ready && <div className="pen-ready">
         <p className="pen-state" aria-live="polite">{height === null ? position === null ? "Высота отсчитана от бумаги. Поднимите или опустите перо кнопками ниже." : `Перо на высоте Z${position.toLocaleString("ru-RU")}`
           : height > 0.005 ? `Перо над бумагой на ${mm(height)}` : height > -0.005 ? "Перо касается бумаги" : `Перо прижато к бумаге на ${mm(-height)}`}</p>
         <div className="pen-step-actions">
@@ -114,11 +112,7 @@ export default function PenSetupPanel({ workspace, execute, disabled }: Props) {
             <button disabled={unavailable} data-plotter-motion="" onClick={() => void execute(workspace.testPenStroke)}>Пробный штрих рядом с пером</button>
             <small>Петли, волна и точка правее и ниже пера, около {(TEST_STROKE_WIDTH_MM / 10).toLocaleString("ru-RU")} см. Пишутся так же, как документ.</small>
           </div>
-        </div> : <p className="device-hint">Высоты сохранены по старой схеме, без точки касания. Чтобы настраивать прижим и подъём от бумаги, нажмите «Настроить заново» и отметьте касание.</p>}
-        <details className="pen-fine-adjustment">
-          <summary>Подвести перо вручную</summary>
-          {jogControls}
-        </details>
+        </div> : <p className="device-hint">Отметьте касание, чтобы настроить прижим и подъём от бумаги.</p>}
       </div>}
 
     {["stepper", "estepper"].includes(config.penMode) && config.profile !== "ebb" && <div className="pen-writing device-subsection">

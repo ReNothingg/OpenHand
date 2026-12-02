@@ -38,6 +38,9 @@ export function penTravelSeconds(config: { zUp: number; zDown: number; zSpeed: n
 export const PEN_TEST_STEP_MM = 0.1;
 export const PEN_JOG_STEPS_MM = [0.1, 0.25, 0.5, 1] as const;
 export const MAX_PEN_JOG_MM = 1;
+export const PEN_HEIGHT_RANGE_MM = 15;
+export const PEN_HEIGHT_STEP_MM = 0.1;
+export const PEN_HEIGHT_SPEED_MM_MIN = 180;
 
 export function normalizePenJogStep(value: unknown): number {
   return typeof value === "number" && PEN_JOG_STEPS_MM.some(step => step === value) ? value : PEN_TEST_STEP_MM;
